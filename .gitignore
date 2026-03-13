@@ -11,3 +11,6 @@ backend/uploads/*
 
 .DS_Store
 Thumbs.db
+
+# ReCode local database
+.recode

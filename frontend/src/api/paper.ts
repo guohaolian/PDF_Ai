@@ -4,7 +4,15 @@ import type {
   PaperSummary,
   Citation,
   ChatMessage,
+  PaperHistoryItem,
+  PaperComparison,
+  KeywordHighlight,
 } from "../types/paper";
+
+export async function listPapers(): Promise<PaperHistoryItem[]> {
+  const { data } = await http.get("/papers");
+  return (data.data.items ?? []) as PaperHistoryItem[];
+}
 
 export async function uploadPDF(file: File): Promise<PaperInfo> {
   const form = new FormData();
@@ -16,6 +24,24 @@ export async function uploadPDF(file: File): Promise<PaperInfo> {
 export async function fetchSummary(paperId: string): Promise<PaperSummary> {
   const { data } = await http.post(`/papers/${paperId}/summary`);
   return data.data.summary as PaperSummary;
+}
+
+export async function fetchHighlights(
+  paperId: string,
+  keywords?: string[],
+): Promise<KeywordHighlight[]> {
+  const params = keywords?.length
+    ? { keywords: keywords.join(",") }
+    : undefined;
+  const { data } = await http.get(`/papers/${paperId}/highlights`, { params });
+  return (data.data.highlights ?? []) as KeywordHighlight[];
+}
+
+export async function comparePapers(
+  paperIds: [string, string],
+): Promise<PaperComparison> {
+  const { data } = await http.post(`/papers/compare`, { paperIds });
+  return data.data.comparison as PaperComparison;
 }
 
 export async function streamQuestion(

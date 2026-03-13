@@ -31,6 +31,38 @@ export interface PaperInfo {
   extractedAt?: string;
 }
 
+export interface PaperHistoryItem {
+  paperId: string;
+  fileName: string;
+  pageCount: number;
+  charCount: number;
+  hasSummary: boolean;
+  title: string | null;
+  createdAt: string;
+}
+
+export interface PaperComparison {
+  overview: string;
+  similarities: string[];
+  differences: Array<{
+    dimension: string;
+    paperA: string;
+    paperB: string;
+  }>;
+  takeaways: string;
+}
+
+export interface HighlightMatch {
+  chunkIndex: number;
+  pageHint: string;
+  excerpt: string;
+}
+
+export interface KeywordHighlight {
+  keyword: string;
+  matches: HighlightMatch[];
+}
+
 export type AppStatus =
   | "idle"
   | "uploading"

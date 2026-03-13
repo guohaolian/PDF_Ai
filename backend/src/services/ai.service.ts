@@ -5,6 +5,7 @@ import {
   TextChunk,
   Citation,
   ChatMessage,
+  PaperComparison,
 } from "../types/paper.types";
 
 // 懒初始化，避免模块加载时 dotenv 还未运行
@@ -23,6 +24,8 @@ const MODEL = () => process.env.OPENAI_MODEL || "deepseek-chat";
 const SUMMARY_MAX_CHARS = 24000;
 const TOP_K_CHUNKS = 3;
 
+const COMPARE_MAX_CHARS = 18000;
+
 export async function generateSummary(fullText: string): Promise<PaperSummary> {
   const text = fullText.slice(0, SUMMARY_MAX_CHARS);
   const completion = await getClient().chat.completions.create({
@@ -32,7 +35,7 @@ export async function generateSummary(fullText: string): Promise<PaperSummary> {
       {
         role: "system",
         content:
-          "你是一名专业的学术论文分析助手，擅长阅读英文论文并用中文进行精准概括。请严格按照用户要求的 JSON 格式返回结果，所有字段值均用中文。",
+          "你是一名专业的学术论文分析助手，擅长阅读英文论文并用中文进行精准概括。请严格按照用户要求的 JSON 格式返回结果。除 keywords 外，其他字段值均用中文；keywords 请优先使用论文中的英文术语/缩写（便于在原文中检索高亮）。",
       },
       {
         role: "user",
@@ -44,8 +47,12 @@ export async function generateSummary(fullText: string): Promise<PaperSummary> {
   "methodology": "论文提出的核心方法或模型的简要描述",
   "keyResults": "主要实验结果和关键结论",
   "innovations": "相比已有工作的主要创新点，可以用1.2.3.列举",
-  "keywords": ["关键词1", "关键词2", "关键词3"]
+  "keywords": ["keyword1", "keyword2", "keyword3"]
 }
+
+要求：
+1. keywords 请给出 3~8 个，优先使用论文中的英文术语/缩写（如模型名、方法名、数据集名、指标名）
+2. 除 keywords 外，其他字段请用中文
 
 论文内容如下：
 ---
@@ -59,6 +66,14 @@ ${text}
   const raw = completion.choices[0]?.message?.content ?? "{}";
   try {
     const parsed = JSON.parse(raw) as PaperSummary;
+    const modelKeywords = Array.isArray(parsed.keywords)
+      ? parsed.keywords
+          .filter((k) => typeof k === "string" && k.trim())
+          .map((k) => k.trim())
+      : [];
+    const keywords = modelKeywords.length
+      ? modelKeywords.slice(0, 12)
+      : extractFallbackKeywords(fullText, 6);
     return {
       title: parsed.title || "未能提取标题",
       briefSummary: parsed.briefSummary || "未能生成摘要",
@@ -66,11 +81,79 @@ ${text}
       methodology: parsed.methodology || "未能提取核心方法",
       keyResults: parsed.keyResults || "未能提取实验结果",
       innovations: parsed.innovations || "未能提取创新点",
-      keywords: Array.isArray(parsed.keywords) ? parsed.keywords : [],
+      keywords,
     };
   } catch {
     throw new Error("AI 返回格式解析失败");
   }
+}
+
+function extractFallbackKeywords(text: string, limit: number): string[] {
+  // 简单英文关键词兜底：抽取字母数字连词，按频次取 Top-N
+  const stop = new Set([
+    "the",
+    "and",
+    "for",
+    "with",
+    "from",
+    "that",
+    "this",
+    "these",
+    "those",
+    "are",
+    "is",
+    "was",
+    "were",
+    "be",
+    "been",
+    "being",
+    "we",
+    "our",
+    "you",
+    "your",
+    "they",
+    "their",
+    "it",
+    "its",
+    "in",
+    "on",
+    "at",
+    "to",
+    "of",
+    "a",
+    "an",
+    "as",
+    "by",
+    "or",
+    "not",
+    "can",
+    "may",
+    "also",
+    "using",
+    "use",
+    "used",
+    "based",
+    "approach",
+    "method",
+    "model",
+    "paper",
+    "results",
+    "data",
+    "dataset",
+  ]);
+
+  const tokens = (text.match(/[A-Za-z][A-Za-z0-9-]{2,}/g) ?? []).map((t) =>
+    t.toLowerCase(),
+  );
+  const freq = new Map<string, number>();
+  for (const t of tokens) {
+    if (stop.has(t)) continue;
+    freq.set(t, (freq.get(t) ?? 0) + 1);
+  }
+  const sorted = Array.from(freq.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([t]) => t);
+  return sorted.slice(0, Math.max(0, limit));
 }
 
 export async function answerQuestion(
@@ -170,14 +253,89 @@ export async function streamAnswer(
   }));
 }
 
+export async function comparePapers(input: {
+  paperA: {
+    titleHint?: string;
+    summary?: PaperSummary | null;
+    fullText: string;
+  };
+  paperB: {
+    titleHint?: string;
+    summary?: PaperSummary | null;
+    fullText: string;
+  };
+}): Promise<PaperComparison> {
+  const aText = (
+    input.paperA.summary
+      ? `标题：${input.paperA.summary.title}\n摘要：${input.paperA.summary.briefSummary}\n研究问题：${input.paperA.summary.researchQuestion}\n方法：${input.paperA.summary.methodology}\n结果：${input.paperA.summary.keyResults}\n创新点：${input.paperA.summary.innovations}`
+      : input.paperA.fullText.slice(0, COMPARE_MAX_CHARS)
+  ).trim();
+  const bText = (
+    input.paperB.summary
+      ? `标题：${input.paperB.summary.title}\n摘要：${input.paperB.summary.briefSummary}\n研究问题：${input.paperB.summary.researchQuestion}\n方法：${input.paperB.summary.methodology}\n结果：${input.paperB.summary.keyResults}\n创新点：${input.paperB.summary.innovations}`
+      : input.paperB.fullText.slice(0, COMPARE_MAX_CHARS)
+  ).trim();
+
+  const completion = await getClient().chat.completions.create({
+    model: MODEL(),
+    response_format: { type: "json_object" },
+    messages: [
+      {
+        role: "system",
+        content:
+          "你是一名严谨的学术论文对比助手。你会对比两篇论文的研究问题、方法、实验/结论与创新点，用中文输出，避免编造。请严格返回 JSON。",
+      },
+      {
+        role: "user",
+        content: `请对比两篇论文，返回如下 JSON：
+{
+  "overview": "1~3 句话概括两篇论文主题与关系",
+  "similarities": ["相同点1", "相同点2"],
+  "differences": [
+    {"dimension": "研究问题", "paperA": "...", "paperB": "..."},
+    {"dimension": "核心方法", "paperA": "...", "paperB": "..."},
+    {"dimension": "实验/结果", "paperA": "...", "paperB": "..."},
+    {"dimension": "创新点", "paperA": "...", "paperB": "..."}
+  ],
+  "takeaways": "给读者的要点/如何选择阅读顺序/适用场景"
+}
+
+论文A内容：
+---
+${aText}
+---
+
+论文B内容：
+---
+${bText}
+---`,
+      },
+    ],
+    temperature: 0.2,
+  });
+
+  const raw = completion.choices[0]?.message?.content ?? "{}";
+  try {
+    const parsed = JSON.parse(raw) as PaperComparison;
+    return {
+      overview: parsed.overview || "",
+      similarities: Array.isArray(parsed.similarities)
+        ? parsed.similarities
+        : [],
+      differences: Array.isArray(parsed.differences) ? parsed.differences : [],
+      takeaways: parsed.takeaways || "",
+    };
+  } catch {
+    throw new Error("AI 返回格式解析失败");
+  }
+}
+
 function findRelevantChunks(
   chunks: TextChunk[],
   question: string,
 ): TextChunk[] {
-  const words = question
-    .toLowerCase()
-    .split(/[\s，。？！,?.!]+/)
-    .filter((w) => w.length > 1);
+  const q = question.toLowerCase();
+  const words = q.split(/[\s，。？！,?.!]+/).filter((w) => w.length > 1);
 
   const scored = chunks.map((chunk) => {
     const lower = chunk.text.toLowerCase();
@@ -190,6 +348,28 @@ function findRelevantChunks(
 
   const sorted = scored.sort((a, b) => b.score - a.score);
   const hasMatch = sorted[0]?.score > 0;
+
+  // 若问题在问“结论/总结/局限/未来工作”，优先从论文末尾挑上下文
+  const isConclusionIntent =
+    /结论|总结|小结|future\s*work|conclusion|discussion|limitations?|局限/.test(
+      q,
+    );
+  if (isConclusionIntent) {
+    if (!hasMatch) return chunks.slice(-TOP_K_CHUNKS);
+
+    const top = sorted
+      .slice(0, Math.max(1, TOP_K_CHUNKS - 1))
+      .map((s) => s.chunk);
+    const tail = chunks.length ? chunks[chunks.length - 1] : undefined;
+    if (!tail) return top;
+
+    const merged = [...top, tail];
+    const unique = Array.from(
+      new Map(merged.map((c) => [c.index, c])).values(),
+    );
+    return unique.slice(0, TOP_K_CHUNKS);
+  }
+
   if (!hasMatch) return chunks.slice(0, TOP_K_CHUNKS);
 
   return sorted.slice(0, TOP_K_CHUNKS).map((s) => s.chunk);

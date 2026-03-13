@@ -3,9 +3,125 @@ import { Request, Response, NextFunction } from "express";
 import { v4 as uuidv4 } from "uuid";
 import { paperStore } from "../store/paper.store";
 import { parsePDF } from "../services/pdf.service";
-import { generateSummary, streamAnswer } from "../services/ai.service";
+import {
+  comparePapers,
+  generateSummary,
+  streamAnswer,
+} from "../services/ai.service";
 import { success, fail } from "../utils/response";
 import { ChatMessage } from "../types/paper.types";
+
+// GET /api/papers
+export function listPapers(_req: Request, res: Response): void {
+  const items = paperStore.list().map((p) => ({
+    paperId: p.id,
+    fileName: p.fileName,
+    pageCount: p.pageCount,
+    charCount: p.charCount,
+    hasSummary: p.summary !== null,
+    title: p.summary?.title ?? null,
+    createdAt: p.createdAt.toISOString(),
+  }));
+  success(res, { items });
+}
+
+// POST /api/papers/compare
+export async function compareTwoPapers(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const { paperIds } = req.body as { paperIds?: string[] };
+    if (!Array.isArray(paperIds) || paperIds.length !== 2) {
+      fail(res, "INVALID_PARAMS", "paperIds 必须是长度为 2 的数组");
+      return;
+    }
+
+    const [aId, bId] = paperIds;
+    const paperA = paperStore.get(aId);
+    const paperB = paperStore.get(bId);
+    if (!paperA || !paperB) {
+      fail(res, "PAPER_NOT_FOUND", "对比的论文不存在，请检查 paperId", 404);
+      return;
+    }
+
+    const comparison = await comparePapers({
+      paperA: {
+        titleHint: paperA.fileName,
+        summary: paperA.summary,
+        fullText: paperA.fullText,
+      },
+      paperB: {
+        titleHint: paperB.fileName,
+        summary: paperB.summary,
+        fullText: paperB.fullText,
+      },
+    });
+
+    success(res, { paperIds: [aId, bId], comparison });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// GET /api/papers/:id/highlights?keywords=xxx,yyy
+export function getKeywordHighlights(req: Request, res: Response): void {
+  const paper = paperStore.get(req.params["id"] as string);
+  if (!paper) {
+    fail(res, "PAPER_NOT_FOUND", "找不到指定论文", 404);
+    return;
+  }
+
+  const keywordsParam = (req.query["keywords"] as string | undefined) ?? "";
+  const keywords = keywordsParam
+    .split(",")
+    .map((k) => k.trim())
+    .filter(Boolean);
+
+  const finalKeywords = keywords.length
+    ? keywords
+    : (paper.summary?.keywords?.filter(Boolean) ?? []);
+
+  if (finalKeywords.length === 0) {
+    fail(res, "NO_KEYWORDS", "未提供关键词，且摘要中也没有 keywords", 400);
+    return;
+  }
+
+  const highlights = finalKeywords.map((keyword) => ({
+    keyword,
+    matches: findMatches(paper.chunks, keyword, 5),
+  }));
+
+  success(res, { paperId: paper.id, highlights });
+}
+
+function findMatches(
+  chunks: { index: number; text: string; pageHint: string }[],
+  keyword: string,
+  limit: number,
+): Array<{ chunkIndex: number; pageHint: string; excerpt: string }> {
+  const lowerKeyword = keyword.toLowerCase();
+  const results: Array<{
+    chunkIndex: number;
+    pageHint: string;
+    excerpt: string;
+  }> = [];
+
+  for (const c of chunks) {
+    const lower = c.text.toLowerCase();
+    const pos = lower.indexOf(lowerKeyword);
+    if (pos === -1) continue;
+
+    const start = Math.max(0, pos - 60);
+    const end = Math.min(c.text.length, pos + keyword.length + 120);
+    const excerpt = c.text.slice(start, end).replace(/\s+/g, " ").trim();
+    results.push({ chunkIndex: c.index, pageHint: c.pageHint, excerpt });
+    if (results.length >= limit) break;
+  }
+
+  return results;
+}
 
 // POST /api/papers/upload
 export async function uploadPaper(

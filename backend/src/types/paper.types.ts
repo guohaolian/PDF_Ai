@@ -37,3 +37,25 @@ export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
 }
+
+export interface PaperComparison {
+  overview: string;
+  similarities: string[];
+  differences: Array<{
+    dimension: string;
+    paperA: string;
+    paperB: string;
+  }>;
+  takeaways: string;
+}
+
+export interface HighlightMatch {
+  chunkIndex: number;
+  pageHint: string;
+  excerpt: string;
+}
+
+export interface KeywordHighlight {
+  keyword: string;
+  matches: HighlightMatch[];
+}

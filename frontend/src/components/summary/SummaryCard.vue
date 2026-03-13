@@ -6,19 +6,29 @@
         <div class="min-w-0">
           <h2 class="text-lg font-bold text-slate-800 leading-tight truncate">{{ summary.title }}</h2>
           <div class="flex flex-wrap gap-1.5 mt-2">
-            <span
+            <button
               v-for="kw in summary.keywords"
               :key="kw"
-              class="inline-block px-2 py-0.5 text-xs rounded-full bg-blue-100 text-blue-700 font-medium"
-            >{{ kw }}</span>
+              type="button"
+              @click="$emit('keywordClick', kw)"
+              class="inline-block px-2 py-0.5 text-xs rounded-full bg-blue-100 text-blue-700 font-medium hover:bg-blue-200 transition-colors"
+            >{{ kw }}</button>
           </div>
         </div>
-        <button
-          @click="$emit('reset')"
-          class="shrink-0 text-xs text-slate-400 hover:text-red-500 border border-slate-200 hover:border-red-300 px-3 py-1.5 rounded-lg transition-colors"
-        >
-          换一篇
-        </button>
+        <div class="shrink-0 flex items-center gap-2">
+          <button
+            @click="$emit('export')"
+            class="text-xs text-slate-500 hover:text-slate-700 border border-slate-200 hover:border-slate-300 px-3 py-1.5 rounded-lg transition-colors"
+          >
+            导出笔记
+          </button>
+          <button
+            @click="$emit('reset')"
+            class="text-xs text-slate-400 hover:text-red-500 border border-slate-200 hover:border-red-300 px-3 py-1.5 rounded-lg transition-colors"
+          >
+            换一篇
+          </button>
+        </div>
       </div>
     </div>
 
@@ -43,5 +53,5 @@ import type { PaperSummary } from '../../types/paper'
 import SummaryField from './SummaryField.vue'
 
 defineProps<{ summary: PaperSummary }>()
-defineEmits<{ reset: [] }>()
+defineEmits<{ reset: []; export: []; keywordClick: [keyword: string] }>()
 </script>
