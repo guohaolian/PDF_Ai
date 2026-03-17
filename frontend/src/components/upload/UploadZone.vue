@@ -1,19 +1,9 @@
 <template>
-  <div
-    class="relative border-2 border-dashed rounded-2xl p-12 text-center cursor-pointer transition-all duration-200"
+  <div class="relative border-2 border-dashed rounded-2xl p-12 text-center cursor-pointer transition-all duration-200"
     :class="isDragging ? 'border-blue-400 bg-blue-50' : 'border-slate-300 hover:border-blue-300 hover:bg-slate-50'"
-    @dragover.prevent="isDragging = true"
-    @dragleave.prevent="isDragging = false"
-    @drop.prevent="onDrop"
-    @click="fileInput?.click()"
-  >
-    <input
-      ref="fileInput"
-      type="file"
-      accept="application/pdf"
-      class="hidden"
-      @change="onFileChange"
-    />
+    @dragover.prevent="isDragging = true" @dragleave.prevent="isDragging = false" @drop.prevent="onDrop"
+    @click="fileInput?.click()">
+    <input ref="fileInput" type="file" accept="application/pdf" class="hidden" @change="onFileChange" />
 
     <div v-if="!uploading">
       <div class="text-5xl mb-4">📄</div>

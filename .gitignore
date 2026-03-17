@@ -13,4 +13,4 @@ backend/uploads/*
 Thumbs.db
 
 # ReCode local database
-.recode
+.recode/
