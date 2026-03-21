@@ -6,8 +6,8 @@ backend/.env
 frontend/.env.local
 
 # 临时上传文件
-backend/uploads/*
-backend/uploads/.gitkeep
+uploads/
+backend/uploads/
 
 .DS_Store
 Thumbs.db
