@@ -12,6 +12,7 @@ import type {
 import {
   uploadPDF,
   listPapers,
+  fetchPaperInfo,
   fetchSummary,
   fetchHighlights,
   comparePapers,
@@ -19,6 +20,8 @@ import {
   deletePaper,
 } from "../api/paper";
 import { nanoid } from "../utils/nanoid";
+
+const LAST_OPENED_PAPER_ID_KEY = "pdf-ai:lastPaperId";
 
 export const usePaperStore = defineStore("paper", () => {
   const status = ref<AppStatus>("idle");
@@ -69,6 +72,11 @@ export const usePaperStore = defineStore("paper", () => {
 
     // 若删除的是当前正在查看的论文，则回到首页
     if (paperInfo.value?.paperId === paperId) {
+      try {
+        localStorage.removeItem(LAST_OPENED_PAPER_ID_KEY);
+      } catch {
+        // 忽略存储异常
+      }
       status.value = "idle";
       errorMsg.value = null;
       paperInfo.value = null;
@@ -86,6 +94,11 @@ export const usePaperStore = defineStore("paper", () => {
   async function openFromHistory(item: PaperHistoryItem) {
     status.value = "summarizing";
     errorMsg.value = null;
+    try {
+      localStorage.setItem(LAST_OPENED_PAPER_ID_KEY, item.paperId);
+    } catch {
+      // 忽略存储异常
+    }
     paperInfo.value = {
       paperId: item.paperId,
       fileName: item.fileName,
@@ -114,6 +127,11 @@ export const usePaperStore = defineStore("paper", () => {
     errorMsg.value = null;
     try {
       const info = await uploadPDF(file);
+      try {
+        localStorage.setItem(LAST_OPENED_PAPER_ID_KEY, info.paperId);
+      } catch {
+        // 忽略存储异常
+      }
       paperInfo.value = info;
       status.value = "summarizing";
       const s = await fetchSummary(info.paperId);
@@ -174,6 +192,11 @@ export const usePaperStore = defineStore("paper", () => {
   async function reset() {
     // “换一篇/返回首页”仅重置前端状态，不应删除历史记录。
     // 删除由单独的“删除历史记录”能力触发（如需）。
+    try {
+      localStorage.removeItem(LAST_OPENED_PAPER_ID_KEY);
+    } catch {
+      // 忽略存储异常
+    }
     status.value = "idle";
     errorMsg.value = null;
     paperInfo.value = null;
@@ -189,6 +212,52 @@ export const usePaperStore = defineStore("paper", () => {
     compareError.value = null;
     isCompareLoading.value = false;
     await refreshHistory();
+  }
+
+  async function restoreLastOpened(): Promise<boolean> {
+    let paperId: string | null = null;
+    try {
+      paperId = localStorage.getItem(LAST_OPENED_PAPER_ID_KEY);
+    } catch {
+      paperId = null;
+    }
+
+    if (!paperId) return false;
+
+    status.value = "summarizing";
+    errorMsg.value = null;
+    paperInfo.value = null;
+    summary.value = null;
+    messages.value = [];
+    isChatLoading.value = false;
+    highlights.value = null;
+    highlightsError.value = null;
+    isHighlightsLoading.value = false;
+
+    try {
+      const info = await fetchPaperInfo(paperId);
+      paperInfo.value = info;
+      const s = await fetchSummary(paperId);
+      summary.value = s;
+      status.value = "ready";
+      void loadHighlights();
+      return true;
+    } catch (e: unknown) {
+      try {
+        localStorage.removeItem(LAST_OPENED_PAPER_ID_KEY);
+      } catch {
+        // 忽略存储异常
+      }
+      errorMsg.value =
+        getApiError(e) || (e instanceof Error ? e.message : "加载失败");
+      status.value = "error";
+      return false;
+    }
+  }
+
+  async function bootstrap(): Promise<void> {
+    await refreshHistory();
+    await restoreLastOpened();
   }
 
   async function loadHighlights(keywords?: string[]) {
@@ -337,6 +406,9 @@ export const usePaperStore = defineStore("paper", () => {
     refreshHistory,
     openFromHistory,
     deleteFromHistory,
+
+    restoreLastOpened,
+    bootstrap,
 
     loadHighlights,
     toggleCompareSelect,

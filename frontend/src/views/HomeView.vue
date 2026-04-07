@@ -283,7 +283,7 @@ async function onKeywordClick(keyword: string) {
 }
 
 onMounted(() => {
-    store.refreshHistory()
+    store.bootstrap()
 })
 
 watch(

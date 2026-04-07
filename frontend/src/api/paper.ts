@@ -26,6 +26,25 @@ export async function fetchSummary(paperId: string): Promise<PaperSummary> {
   return data.data.summary as PaperSummary;
 }
 
+export async function fetchPaperInfo(paperId: string): Promise<PaperInfo> {
+  const { data } = await http.get(`/papers/${paperId}`);
+  const info = data.data as {
+    paperId: string;
+    fileName: string;
+    pageCount: number;
+    charCount: number;
+    createdAt?: string;
+  };
+
+  return {
+    paperId: info.paperId,
+    fileName: info.fileName,
+    pageCount: info.pageCount,
+    charCount: info.charCount,
+    extractedAt: info.createdAt,
+  } as PaperInfo;
+}
+
 export async function fetchHighlights(
   paperId: string,
   keywords?: string[],
