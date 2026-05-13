@@ -30,6 +30,7 @@ export const usePaperStore = defineStore("paper", () => {
   const summary = ref<PaperSummary | null>(null);
   const messages = ref<ChatMessage[]>([]);
   const isChatLoading = ref(false);
+  const chatAbortController = ref<AbortController | null>(null);
   const history = ref<PaperHistoryItem[]>([]);
   const isHistoryLoading = ref(false);
 
@@ -72,6 +73,8 @@ export const usePaperStore = defineStore("paper", () => {
 
     // 若删除的是当前正在查看的论文，则回到首页
     if (paperInfo.value?.paperId === paperId) {
+      chatAbortController.value?.abort();
+      chatAbortController.value = null;
       try {
         localStorage.removeItem(LAST_OPENED_PAPER_ID_KEY);
       } catch {
@@ -150,6 +153,11 @@ export const usePaperStore = defineStore("paper", () => {
     if (!paperInfo.value || isChatLoading.value) return;
     isChatLoading.value = true;
 
+    // 新一轮对话开始前，确保没有残留的取消控制器
+    chatAbortController.value?.abort();
+    const abortController = new AbortController();
+    chatAbortController.value = abortController;
+
     messages.value.push({ id: nanoid(), role: "user", content: question });
 
     // 先推一条空的 assistant 消息，流式更新其内容
@@ -169,8 +177,11 @@ export const usePaperStore = defineStore("paper", () => {
           const msg = messages.value.find((m) => m.id === assistantId);
           if (msg) msg.citations = citations;
         },
+        abortController.signal,
       );
     } catch (e: unknown) {
+      // 用户主动“停止生成”属于正常流程：保留已生成内容，不提示错误
+      if (abortController.signal.aborted) return;
       const msg = messages.value.find((m) => m.id === assistantId);
       const errText =
         "抱歉，问答请求失败：" +
@@ -186,12 +197,21 @@ export const usePaperStore = defineStore("paper", () => {
       }
     } finally {
       isChatLoading.value = false;
+      if (chatAbortController.value === abortController) {
+        chatAbortController.value = null;
+      }
     }
+  }
+
+  function cancelChat(): void {
+    chatAbortController.value?.abort();
   }
 
   async function reset() {
     // “换一篇/返回首页”仅重置前端状态，不应删除历史记录。
     // 删除由单独的“删除历史记录”能力触发（如需）。
+    chatAbortController.value?.abort();
+    chatAbortController.value = null;
     try {
       localStorage.removeItem(LAST_OPENED_PAPER_ID_KEY);
     } catch {
@@ -401,6 +421,7 @@ export const usePaperStore = defineStore("paper", () => {
     compareError,
     upload,
     ask,
+    cancelChat,
     reset,
     exportMarkdown,
     refreshHistory,

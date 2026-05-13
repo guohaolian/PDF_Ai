@@ -10,11 +10,30 @@ import {
 
 // 懒初始化，避免模块加载时 dotenv 还未运行
 let _client: OpenAI | null = null;
+
+function normalizeBaseUrl(raw?: string): string {
+  const input = (raw || "").trim();
+  const base = input || "https://api.deepseek.com";
+  // OpenAI-compatible APIs 通常以 /v1 作为前缀；用户若已配置则不改动
+  if (base.endsWith("/v1")) return base;
+  // 若已有路径但不是 /v1，保持原样（避免破坏自定义代理路径）
+  try {
+    const u = new URL(base);
+    if (u.pathname && u.pathname !== "/" && !u.pathname.endsWith("/v1")) {
+      return base;
+    }
+  } catch {
+    // 非法 URL 直接原样返回，后续由 SDK 抛错
+    return base;
+  }
+  return base.replace(/\/+$/, "") + "/v1";
+}
+
 function getClient(): OpenAI {
   if (!_client) {
     _client = new OpenAI({
       apiKey: process.env.OPENAI_API_KEY,
-      baseURL: process.env.OPENAI_BASE_URL || "https://api.deepseek.com",
+      baseURL: normalizeBaseUrl(process.env.OPENAI_BASE_URL),
     });
   }
   return _client;
@@ -208,6 +227,7 @@ export async function streamAnswer(
   question: string,
   history: ChatMessage[],
   onDelta: (token: string) => void,
+  signal?: AbortSignal,
 ): Promise<Citation[]> {
   const relevantChunks = findRelevantChunks(chunks, question);
   const contextText = relevantChunks
@@ -234,16 +254,33 @@ export async function streamAnswer(
     { role: "user", content: question },
   ];
 
-  const stream = await getClient().chat.completions.create({
-    model: MODEL(),
-    messages,
-    temperature: 0.3,
-    stream: true,
-  });
+  const stream = await getClient().chat.completions.create(
+    {
+      model: MODEL(),
+      messages,
+      temperature: 0.3,
+      stream: true,
+    },
+    signal ? { signal } : undefined,
+  );
 
-  for await (const chunk of stream) {
-    const token = chunk.choices[0]?.delta?.content ?? "";
-    if (token) onDelta(token);
+  try {
+    for await (const chunk of stream) {
+      if (signal?.aborted) break;
+      const token = chunk.choices[0]?.delta?.content ?? "";
+      if (token) onDelta(token);
+    }
+  } catch (err: unknown) {
+    // 客户端主动取消/断连时，OpenAI SDK 通常会抛 AbortError
+    const name =
+      err && typeof err === "object" && "name" in err
+        ? String((err as { name?: unknown }).name)
+        : "";
+    if (signal?.aborted || name === "AbortError") {
+      // 取消属于正常控制流：直接结束
+    } else {
+      throw err;
+    }
   }
 
   return relevantChunks.map((c) => ({

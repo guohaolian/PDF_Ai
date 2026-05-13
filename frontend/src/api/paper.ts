@@ -69,15 +69,28 @@ export async function streamQuestion(
   history: ChatMessage[],
   onDelta: (token: string) => void,
   onCitations: (citations: Citation[]) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
-  const resp = await fetch(`/api/papers/${paperId}/chat`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      question,
-      history: history.map((m) => ({ role: m.role, content: m.content })),
-    }),
-  });
+  let resp: Response;
+  try {
+    resp = await fetch(`/api/papers/${paperId}/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        question,
+        history: history.map((m) => ({ role: m.role, content: m.content })),
+      }),
+      signal,
+    });
+  } catch (err: unknown) {
+    // fetch 在 abort 时会直接 throw
+    const name =
+      err && typeof err === "object" && "name" in err
+        ? String((err as { name?: unknown }).name)
+        : "";
+    if (signal?.aborted || name === "AbortError") return;
+    throw err;
+  }
 
   if (!resp.ok) {
     let errMsg = `请求失败 ${resp.status}`;
@@ -94,28 +107,38 @@ export async function streamQuestion(
   const decoder = new TextDecoder();
   let buf = "";
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    const parts = buf.split("\n\n");
-    buf = parts.pop() ?? "";
-    for (const part of parts) {
-      if (!part.startsWith("data: ")) continue;
-      const event = JSON.parse(part.slice(6)) as {
-        type: string;
-        content?: string;
-        citations?: Citation[];
-        message?: string;
-      };
-      if (event.type === "delta" && event.content) {
-        onDelta(event.content);
-      } else if (event.type === "citations" && event.citations) {
-        onCitations(event.citations);
-      } else if (event.type === "error") {
-        throw new Error(event.message ?? "流式输出异常");
+  try {
+    while (true) {
+      if (signal?.aborted) return;
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const parts = buf.split("\n\n");
+      buf = parts.pop() ?? "";
+      for (const part of parts) {
+        if (!part.startsWith("data: ")) continue;
+        const event = JSON.parse(part.slice(6)) as {
+          type: string;
+          content?: string;
+          citations?: Citation[];
+          message?: string;
+        };
+        if (event.type === "delta" && event.content) {
+          onDelta(event.content);
+        } else if (event.type === "citations" && event.citations) {
+          onCitations(event.citations);
+        } else if (event.type === "error") {
+          throw new Error(event.message ?? "流式输出异常");
+        }
       }
     }
+  } catch (err: unknown) {
+    const name =
+      err && typeof err === "object" && "name" in err
+        ? String((err as { name?: unknown }).name)
+        : "";
+    if (signal?.aborted || name === "AbortError") return;
+    throw err;
   }
 }
 

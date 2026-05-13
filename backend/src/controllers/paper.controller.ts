@@ -11,6 +11,17 @@ import {
 import { success, fail } from "../utils/response";
 import { ChatMessage } from "../types/paper.types";
 
+function safeStreamErrorMessage(err: unknown): string {
+  if (!err) return "未知错误";
+  if (typeof err === "string") return err.slice(0, 300);
+  if (err instanceof Error) return (err.message || "未知错误").slice(0, 300);
+  try {
+    return JSON.stringify(err).slice(0, 300);
+  } catch {
+    return "未知错误";
+  }
+}
+
 // GET /api/papers
 export function listPapers(_req: Request, res: Response): void {
   const items = paperStore.list().map((p) => ({
@@ -211,6 +222,8 @@ export async function chatWithPaper(
   res: Response,
   next: NextFunction,
 ): Promise<void> {
+  let abortController: AbortController | null = null;
+  let clientClosed = false;
   try {
     const paper = paperStore.get(req.params["id"] as string);
     if (!paper) {
@@ -234,16 +247,34 @@ export async function chatWithPaper(
     res.setHeader("X-Accel-Buffering", "no");
     res.flushHeaders();
 
+    // 客户端断开/取消时，中止上游 OpenAI 流
+    abortController = new AbortController();
+    const abortUpstream = () => {
+      if (clientClosed) return;
+      // 若已正常结束写入，则无需 abort
+      if (res.writableEnded) return;
+      clientClosed = true;
+      abortController?.abort();
+    };
+    // req.aborted：客户端在请求阶段就中止（例如网络断开/取消）
+    req.on("aborted", abortUpstream);
+    // res.close：客户端在响应阶段断开（SSE 常用监听点）
+    res.on("close", abortUpstream);
+
     const citations = await streamAnswer(
       paper.chunks,
       question,
       history,
       (token) => {
+        if (clientClosed) return;
         res.write(
           `data: ${JSON.stringify({ type: "delta", content: token })}\n\n`,
         );
       },
+      abortController.signal,
     );
+
+    if (clientClosed) return;
 
     res.write(`data: ${JSON.stringify({ type: "citations", citations })}\n\n`);
     res.write(`data: ${JSON.stringify({ type: "done" })}\n\n`);
@@ -253,8 +284,19 @@ export async function chatWithPaper(
     if (!res.headersSent) {
       next(err);
     } else {
+      // 断连/取消属于正常控制流：不向前端发送 error
+      if (clientClosed || abortController?.signal.aborted) {
+        try {
+          res.end();
+        } catch {
+          // 忽略 end 异常
+        }
+        return;
+      }
+      console.error("[SSE Chat Error]", err);
+      const message = safeStreamErrorMessage(err);
       res.write(
-        `data: ${JSON.stringify({ type: "error", message: "流式输出异常" })}\n\n`,
+        `data: ${JSON.stringify({ type: "error", message })}\n\n`,
       );
       res.end();
     }

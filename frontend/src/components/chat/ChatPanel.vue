@@ -32,7 +32,13 @@
         </div>
 
         <!-- 输入框 -->
-        <ChatInput :disabled="store.isChatLoading" @send="store.ask" class="shrink-0" />
+        <ChatInput
+            :disabled="false"
+            :loading="store.isChatLoading"
+            @send="store.ask"
+            @cancel="store.cancelChat"
+            class="shrink-0"
+        />
     </div>
 </template>
 

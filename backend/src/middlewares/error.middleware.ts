@@ -8,6 +8,6 @@ export function errorMiddleware(
   res: Response,
   _next: NextFunction,
 ): void {
-  console.error("[Error]", err.message);
+  console.error("[Error]", err);
   fail(res, "INTERNAL_ERROR", "服务器内部错误，请稍后重试", 500);
 }
